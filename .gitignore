@@ -5,3 +5,5 @@ __pycache__/
 output/
 *.xlsx
 scripts/
+config/.key
+config/
