@@ -17,6 +17,9 @@ app.add_typer(db_app, name="db_backup")
 # Logger centralizado
 logger = get_logger(__name__)
 
+# Scopes válidos
+VALID_SCOPES = {"ids", "compartment", "tenancy"}
+
 
 @db_app.command("run")
 def run(
@@ -28,16 +31,46 @@ def run(
     """
     Genera un reporte de backups de DB Systems.
     """
-    loader = ConfigLoader()
-    reporter = DbBackupReporter()
+    # Validar scope antes de ejecutar
+    if scope not in VALID_SCOPES:
+        logger.error(f"❌ Scope inválido: {scope}. Los valores permitidos son: {', '.join(VALID_SCOPES)}")
+        typer.echo(f"Error: Scope inválido '{scope}'. Usa uno de: {', '.join(VALID_SCOPES)}")
+        raise typer.Exit(code=1)
 
-    logger.info(f"▶ Ejecutando reporter de DB Backups con scope={scope}, target={target}")
-    rows = reporter.fetch(scope, target)
+    # Cargar configuración
+    try:
+        loader = ConfigLoader()
+    except Exception as e:
+        logger.error(f"❌ Error cargando configuración OCI: {e}")
+        typer.echo("Error: No se pudo cargar la configuración OCI. Revisa tus archivos de configuración y credenciales.")
+        raise typer.Exit(code=1)
+
+    # Inicializar reporter
+    try:
+        reporter = DbBackupReporter()
+    except Exception as e:
+        logger.error(f"❌ Error inicializando reporter: {e}")
+        typer.echo("Error: No se pudo inicializar el reporter de DB Backups. Revisa los logs para más detalles.")
+        raise typer.Exit(code=1)
+
+    # Ejecutar reporter
+    try:
+        logger.info(f"▶ Ejecutando reporter de DB Backups con scope={scope}, target={target}")
+        rows = reporter.fetch(scope, target)
+    except Exception as e:
+        logger.error(f"❌ Error ejecutando reporter con scope={scope}, target={target}: {e}")
+        typer.echo("Error: Falló la ejecución del reporter. Revisa permisos de OCI y los logs para más detalles.")
+        raise typer.Exit(code=1)
 
     # Exportar a Excel
     headers = reporter.headers()
-    export_to_excel(rows, headers, output)
-    logger.info(f"✅ Reporte guardado en {output}")
+    try:
+        export_to_excel(rows, headers, output)
+        logger.info(f"✅ Reporte guardado en {output}")
+    except Exception as e:
+        logger.error(f"❌ Error al guardar Excel en {output}: {e}")
+        typer.echo(f"Error: No se pudo guardar el archivo Excel en {output}. Revisa los logs para más detalles.")
+        raise typer.Exit(code=1)
 
     # Crear resumen enriquecido
     summary_text = (
@@ -55,28 +88,38 @@ def run(
 
     print(summary_text)
 
-    # Guardar resumen en archivo aparte
-    Path("output/logs").mkdir(parents=True, exist_ok=True)
-    with open("output/logs/db_backup_summary.log", "a", encoding="utf-8") as f:
-        f.write("\n" + "="*60 + "\n")  # separador entre ejecuciones
-        f.write(summary_text)
+    # Guardar resumen en archivo aparte (acumulativo)
+    try:
+        Path("output/logs").mkdir(parents=True, exist_ok=True)
+        with open("output/logs/db_backup_summary.log", "a", encoding="utf-8") as f:
+            f.write("\n" + "="*60 + "\n")  # separador entre ejecuciones
+            f.write(summary_text)
+    except Exception as e:
+        logger.error(f"❌ Error al guardar resumen en output/logs/db_backup_summary.log: {e}")
+        typer.echo("Error: No se pudo guardar el resumen de ejecución. Revisa permisos de escritura en la carpeta output/logs.")
+        # No abortamos la ejecución, solo avisamos
 
     # Enviar por correo si se solicita
     if send_mail:
-        email_cfg = loader.email_settings()
-        recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]
-        send_email(
-            smtp_host=email_cfg["smtp_host"],
-            smtp_port=int(email_cfg["smtp_port"]),
-            smtp_user=email_cfg["smtp_user"],
-            smtp_password=email_cfg["smtp_password"],
-            sender=email_cfg["sender_email"],
-            recipients=recipients,
-            subject="Reporte de Backups DB Systems",
-            body="Se adjunta el reporte generado.",
-            attachment_path=output,
-        )
-        logger.info("📧 Reporte enviado por correo.")
+        try:
+            email_cfg = loader.email_settings()
+            recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]
+            send_email(
+                smtp_host=email_cfg["smtp_host"],
+                smtp_port=int(email_cfg["smtp_port"]),
+                smtp_user=email_cfg["smtp_user"],
+                smtp_password=email_cfg["smtp_password"],
+                sender=email_cfg["sender_email"],
+                recipients=recipients,
+                subject="Reporte de Backups DB Systems",
+                body="Se adjunta el reporte generado.",
+                attachment_path=output,
+            )
+            logger.info("📧 Reporte enviado por correo.")
+        except Exception as e:
+            logger.error(f"❌ Error enviando correo: {e}")
+            typer.echo("Error: No se pudo enviar el correo con el reporte. Revisa configuración SMTP y los logs para más detalles.")
+            # No abortamos, porque el reporte ya se generó
 
 
 if __name__ == "__main__":
