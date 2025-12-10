@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 import typer
+from pathlib import Path
 from utils.config_loader import ConfigLoader
 from core.excel_exporter import export_to_excel
 from core.email_client import send_email
 from reporters.db_backup import DbBackupReporter
+from core.logger import get_logger
 
 app = typer.Typer(help="CLI para reportes de OCI")
 
 # Subcomando para DB Backups
 db_app = typer.Typer(help="Reportes de DB Systems")
 app.add_typer(db_app, name="db_backup")
+
+# Logger centralizado
+logger = get_logger(__name__)
 
 
 @db_app.command("run")
@@ -25,13 +30,22 @@ def run(
     loader = ConfigLoader()
     reporter = DbBackupReporter()
 
-    typer.echo(f"▶ Ejecutando reporter de DB Backups con scope={scope}, target={target}")
+    logger.info(f"▶ Ejecutando reporter de DB Backups con scope={scope}, target={target}")
     rows = reporter.fetch(scope, target)
 
     # Exportar a Excel
     headers = reporter.headers()
     export_to_excel(rows, headers, output)
-    typer.echo(f"✅ Reporte guardado en {output}")
+    logger.info(f"✅ Reporte guardado en {output}")
+
+    # Mostrar resumen
+    summary_text = reporter.summary()
+    print(summary_text)
+
+    # Guardar resumen en archivo aparte
+    Path("output/logs").mkdir(parents=True, exist_ok=True)
+    with open("output/logs/db_backup_summary.log", "w", encoding="utf-8") as f:
+        f.write(summary_text)
 
     # Enviar por correo si se solicita
     if send_mail:
@@ -48,7 +62,7 @@ def run(
             body="Se adjunta el reporte generado.",
             attachment_path=output,
         )
-        typer.echo("📧 Reporte enviado por correo.")
+        logger.info("📧 Reporte enviado por correo.")
 
 
 if __name__ == "__main__":

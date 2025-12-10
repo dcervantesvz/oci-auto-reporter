@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-import logging
-from typing import List, Dict ,Optional, Mapping
+from typing import List, Dict, Optional, Mapping
 import oci
 from utils.config_loader import ConfigLoader
+from core.logger import get_logger
 
-logging.basicConfig(level=logging.INFO)
+logger = get_logger(__name__)
 
 
 class DbBackupReporter:
@@ -14,6 +14,14 @@ class DbBackupReporter:
         self.db_client = oci.database.DatabaseClient(self.config)
         self.identity_client = oci.identity.IdentityClient(self.config)
         self.compartment_cache: Dict[str, str] = {}
+
+        # Contadores para resumen
+        self.stats = {
+            "processed": 0,
+            "success": 0,
+            "warnings": 0,
+            "errors": 0,
+        }
 
     def headers(self) -> List[str]:
         return [
@@ -41,10 +49,6 @@ class DbBackupReporter:
         return name
 
     def fetch(self, scope: str, target: str) -> List[Dict[str, str]]:
-        """
-        scope: 'ids' | 'compartment' | 'tenancy'
-        target: nombre de sección en resources.ini / compartments.ini o TENANCY
-        """
         loader = ConfigLoader()
         rows: List[Dict[str, str]] = []
 
@@ -77,6 +81,7 @@ class DbBackupReporter:
 
     def _process_dbsystem(self, dbsystem_id: str) -> List[Dict[str, str]]:
         rows: List[Dict[str, str]] = []
+        self.stats["processed"] += 1
         try:
             resp = self.db_client.get_db_system(dbsystem_id)
             if not resp or not resp.data:
@@ -91,6 +96,7 @@ class DbBackupReporter:
             ).data or []
 
             if not db_homes:
+                self.stats["warnings"] += 1
                 rows.append({
                     "compartment_name": compartment_name,
                     "dbsystem_name": dbsystem_name,
@@ -115,6 +121,7 @@ class DbBackupReporter:
                     if backups:
                         backups.sort(key=lambda x: x.time_started, reverse=True)
                         latest = backups[0]
+                        self.stats["success"] += 1
                         rows.append({
                             "compartment_name": compartment_name,
                             "dbsystem_name": dbsystem_name,
@@ -125,6 +132,7 @@ class DbBackupReporter:
                             "backup_time_created": str(latest.time_started or ""),
                         })
                     else:
+                        self.stats["warnings"] += 1
                         rows.append({
                             "compartment_name": compartment_name,
                             "dbsystem_name": dbsystem_name,
@@ -135,6 +143,7 @@ class DbBackupReporter:
                             "backup_time_created": "",
                         })
             if not databases_found:
+                self.stats["warnings"] += 1
                 rows.append({
                     "compartment_name": compartment_name,
                     "dbsystem_name": dbsystem_name,
@@ -145,7 +154,8 @@ class DbBackupReporter:
                     "backup_time_created": "",
                 })
         except Exception as e:
-            logging.error(f"❌ Error procesando DB System {dbsystem_id}: {e}")
+            logger.error(f"❌ Error procesando DB System {dbsystem_id}: {e}")
+            self.stats["errors"] += 1
             rows.append({
                 "compartment_name": "ERROR",
                 "dbsystem_name": "ERROR",
@@ -156,3 +166,12 @@ class DbBackupReporter:
                 "backup_time_created": "",
             })
         return rows
+
+    def summary(self) -> str:
+        return (
+            f"\nResumen ejecución:\n"
+            f"  Procesados:   {self.stats['processed']}\n"
+            f"  Éxitos:       {self.stats['success']}\n"
+            f"  Advertencias: {self.stats['warnings']}\n"
+            f"  Errores:      {self.stats['errors']}\n"
+        )
