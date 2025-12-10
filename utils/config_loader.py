@@ -47,6 +47,19 @@ class ConfigLoader:
             "sender_email": email.get("sender_email", ""),
             "default_recipients": email.get("default_recipients", ""),
         }
+    # ------------------ PARSE IDS ------------------
+
+    @staticmethod
+    def _parse_ids(ids_raw: str) -> List[str]:
+        """
+        Convierte una cadena de IDs en lista, aceptando espacios, comas y saltos de línea.
+        """
+        tokens = []
+        for line in ids_raw.splitlines():
+            for part in line.replace(",", " ").split():
+                if part.strip():
+                    tokens.append(part.strip())
+        return tokens
 
     # ------------------ RESOURCES ------------------
 
@@ -55,8 +68,8 @@ class ConfigLoader:
             raise KeyError(f"Sección '{section}' no encontrada en resources.ini")
         ids_raw = self.resources[section].get("ids", "")
         descripcion = self.resources[section].get("descripcion", "")
-        ids = [tok.strip() for tok in ids_raw.split() if tok.strip()]
-        return {"descripcion": descripcion, "ids": ids}
+        ids = self._parse_ids(ids_raw)
+        return {"descripción": descripcion, "ids": ids}
 
     # ------------------ COMPARTMENTS ------------------
 
@@ -65,6 +78,6 @@ class ConfigLoader:
             raise KeyError(f"Sección '{section}' no encontrada en compartments.ini")
         ids_raw = self.compartments[section].get("ids", "")
         descripcion = self.compartments[section].get("descripcion", "")
-        ids = [tok.strip() for tok in ids_raw.split() if tok.strip()]
-        return {"descripcion": descripcion, "ids": ids}
+        ids = self._parse_ids(ids_raw)
+        return {"descripción": descripcion, "ids": ids}
 
