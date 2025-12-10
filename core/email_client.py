@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 import smtplib
+import mimetypes
 from email.message import EmailMessage
 from typing import List, Optional
+from core.logger import get_logger
+
+logger = get_logger(__name__)
 
 
+# ------------------ FUNCIÓN PARA ENVIAR CORREO ------------------
 def send_email(
     smtp_host: str,
     smtp_port: int,
@@ -29,24 +34,44 @@ def send_email(
         body: Texto del correo.
         attachment_path: Ruta del archivo adjunto (opcional).
     """
+    if not recipients:
+        raise ValueError("No se especificaron destinatarios para el correo")
+
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = ", ".join(recipients)
     msg["Subject"] = subject
     msg.set_content(body)
 
+    # ------------------ ADJUNTOS ------------------
     if attachment_path:
-        with open(attachment_path, "rb") as f:
-            data = f.read()
-        msg.add_attachment(
-            data,
-            maintype="application",
-            subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            filename=attachment_path.split("/")[-1],
-        )
+        try:
+            with open(attachment_path, "rb") as f:
+                data = f.read()
+            ctype, encoding = mimetypes.guess_type(attachment_path)
+            maintype, subtype = ctype.split("/", 1) if ctype else ("application", "octet-stream")
+            msg.add_attachment(data, maintype=maintype, subtype=subtype, filename=attachment_path.split("/")[-1])
+        except Exception as e:
+            logger.error(f"Error leyendo adjunto {attachment_path}: {e}")
+            raise
 
-    with smtplib.SMTP(smtp_host, smtp_port) as smtp:
-        smtp.starttls()
-        if smtp_user and smtp_password:
-            smtp.login(smtp_user, smtp_password)
-        smtp.send_message(msg)
+    # ------------------ ENVÍO ------------------
+    try:
+        if smtp_port == 465:
+            # Conexión SSL directa
+            with smtplib.SMTP_SSL(smtp_host, smtp_port) as smtp:
+                if smtp_user and smtp_password:
+                    smtp.login(smtp_user, smtp_password)
+                smtp.send_message(msg)
+        else:
+            # STARTTLS (ej. puerto 587)
+            with smtplib.SMTP(smtp_host, smtp_port) as smtp:
+                smtp.starttls()
+                if smtp_user and smtp_password:
+                    smtp.login(smtp_user, smtp_password)
+                smtp.send_message(msg)
+
+        logger.info("Correo enviado correctamente.")
+    except Exception as e:
+        logger.error(f"Error enviando correo: {e}")
+        raise
