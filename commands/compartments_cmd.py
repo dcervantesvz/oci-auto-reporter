@@ -2,43 +2,49 @@
 import typer
 from pathlib import Path
 from datetime import datetime
+
 from utils.config_loader import ConfigLoader
 from core.excel_exporter import export_to_excel
 from core.email_client import send_email
-from reporters.compartment_reporter import CompartmentReporter
+from reporters.compartments_list import CompartmentReporter
 from core.logger import get_logger
 
 logger = get_logger(__name__)
 comp_app = typer.Typer(help="Reportes de Compartments", invoke_without_command=True)
+
+
+# ------------------ EJECUCIÓN ------------------
 def _execute(output: str, send_mail: bool):
     """
     Lógica compartida para ejecutar el reporter y manejar exportación/correo/resumen.
     """
-    # Inicializar y ejecutar
     loader = ConfigLoader()
     reporter = CompartmentReporter()
-    rows = reporter.fetch()
+
+    logger.info("▶ Ejecutando reporter de Compartments...")
+    rows = reporter.fetch(scope="", target="")  # función para reportear
     export_to_excel(rows, reporter.headers(), output)
     logger.info(f"✅ Reporte de Compartments guardado en {output}")
 
-    # Resumen
+    # ------------------ RESUMEN ------------------
     summary_text = (
         f"Resumen ejecución - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
         f"Reporter: Compartments\n"
         f"Archivo Excel: {output}\n\n"
         f"Totales:\n"
-        f"  Procesados: {reporter.stats['processed']}\n"
-        f"  Errores:    {reporter.stats['errors']}\n"
+        f"  Procesados:   {reporter.stats['processed']}\n"
+        f"  Éxitos:       {reporter.stats['success']}\n"
+        f"  Advertencias: {reporter.stats['warnings']}\n"
+        f"  Errores:      {reporter.stats['errors']}\n"
     )
     print(summary_text)
 
-    # Guardar resumen
     Path("output/logs").mkdir(parents=True, exist_ok=True)
     with open("output/logs/compartments_summary.log", "a", encoding="utf-8") as f:
         f.write("\n" + "="*60 + "\n")
         f.write(summary_text)
 
-    # Envío de correo
+    # ------------------ ENVÍO DE CORREO ------------------
     if send_mail:
         email_cfg = loader.email_settings()
         recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]
@@ -56,12 +62,10 @@ def _execute(output: str, send_mail: bool):
         logger.info("📧 Reporte de Compartments enviado por correo.")
 
 
-# Callback por defecto del subcomando (se ejecuta con `python main.py compartments`)
+# ------------------ COMANDO PRINCIPAL ------------------
 @comp_app.callback()
 def compartments_default(
     output: str = typer.Option("output/compartments.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
 ):
     _execute(output, send_mail)
-
-

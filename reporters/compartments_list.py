@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 from typing import List, Dict, Optional, Mapping
 import oci
-from core.logger import get_logger
 from tqdm import tqdm
+
+from core.logger import get_logger
+from core.reporter import Reporter
 
 logger = get_logger(__name__)
 
-class CompartmentReporter:
+
+class CompartmentReporter(Reporter):
     def __init__(self, config: Optional[Mapping[str, str]] = None) -> None:
+        super().__init__()  # inicializa self.stats
+
+        # ------------------ CONFIGURACIÓN OCI ------------------
         self.config = config or oci.config.from_file()
         self.identity_client = oci.identity.IdentityClient(self.config)
         self.compartment_cache: Dict[str, str] = {}
-        self.stats = {"processed": 0, "errors": 0}
 
+    # ------------------ DEFINICIÓN DE COLUMNAS ------------------
     def headers(self) -> List[str]:
         return [
             "compartment_name",
@@ -23,6 +29,7 @@ class CompartmentReporter:
             "description",
         ]
 
+    # ------------------ FUNCIONES AUXILIARES ------------------
     def _get_compartment_name(self, comp_id: str) -> str:
         if not comp_id:
             return "ROOT"
@@ -30,16 +37,14 @@ class CompartmentReporter:
             return self.compartment_cache[comp_id]
         try:
             resp = self.identity_client.get_compartment(comp_id)
-            if resp and resp.data:
-                name = resp.data.name
-            else:
-                name = "UNKNOWN"
+            name = resp.data.name if resp and resp.data else "UNKNOWN"
         except Exception:
             name = "UNKNOWN"
         self.compartment_cache[comp_id] = name
         return name
 
-    def fetch(self) -> List[Dict[str, str]]:
+    # ------------------ FUNCIÓN PARA REPORTEAR ------------------
+    def fetch(self, scope: str = "", target: str = "") -> List[Dict[str, str]]:
         tenancy_id = self.config["tenancy"]
         rows: List[Dict[str, str]] = []
 
@@ -63,6 +68,7 @@ class CompartmentReporter:
                     "lifecycle_state": comp.lifecycle_state or "",
                     "description": comp.description or "",
                 })
+                self.stats["success"] += 1
             except Exception as e:
                 logger.error(f"❌ Error procesando compartment {comp.id}: {e}")
                 self.stats["errors"] += 1
@@ -76,9 +82,12 @@ class CompartmentReporter:
                 })
         return rows
 
+    # ------------------ RESUMEN ------------------
     def summary(self) -> str:
         return (
             f"\nResumen ejecución Compartments:\n"
-            f"  Procesados: {self.stats['processed']}\n"
-            f"  Errores:    {self.stats['errors']}\n"
+            f"  Procesados:   {self.stats['processed']}\n"
+            f"  Éxitos:       {self.stats['success']}\n"
+            f"  Advertencias: {self.stats['warnings']}\n"
+            f"  Errores:      {self.stats['errors']}\n"
         )

@@ -13,6 +13,30 @@ db_app = typer.Typer(help="Reportes de DB Systems")
 
 VALID_SCOPES = {"ids", "compartment", "tenancy"}
 
+
+# ------------------ VALIDACIÓN TEMPRANA ------------------
+
+def validate_target(scope: str, target: str, loader: ConfigLoader):
+    """
+    Valida que el target exista en el archivo correspondiente antes de ejecutar el reporter.
+    """
+    if scope == "ids":
+        try:
+            loader.list_resources(target)
+        except KeyError:
+            raise typer.BadParameter(f"La sección '{target}' no existe en resources.ini")
+    elif scope == "compartment":
+        try:
+            loader.list_compartments(target)
+        except KeyError:
+            raise typer.BadParameter(f"La sección '{target}' no existe en compartments.ini")
+    elif scope == "tenancy":
+        if target != "TENANCY":
+            raise typer.BadParameter("El target para scope 'tenancy' debe ser exactamente 'TENANCY'")
+
+
+# ------------------ COMANDOS ------------------
+
 @db_app.command("ids")
 def db_backup_ids(
     target: str = typer.Argument(..., help="Sección en resources.ini"),
@@ -20,6 +44,7 @@ def db_backup_ids(
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
 ):
     _run_db_backup("ids", target, output, send_mail)
+
 
 @db_app.command("compartment")
 def db_backup_compartment(
@@ -29,6 +54,7 @@ def db_backup_compartment(
 ):
     _run_db_backup("compartment", target, output, send_mail)
 
+
 @db_app.command("tenancy")
 def db_backup_tenancy(
     target: str = typer.Argument(..., help="TENANCY"),
@@ -36,6 +62,9 @@ def db_backup_tenancy(
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
 ):
     _run_db_backup("tenancy", target, output, send_mail)
+
+
+# ------------------ EJECUCIÓN ------------------
 
 def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
     if scope not in VALID_SCOPES:
@@ -45,18 +74,24 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
 
     try:
         loader = ConfigLoader()
+        # Validación temprana antes de ejecutar el reporter
+        validate_target(scope, target, loader)
+
+        # Reporter consistente con la interfaz base Reporter
         reporter = DbBackupReporter()
         logger.info(f"▶ Ejecutando reporter de DB Backups con scope={scope}, target={target}")
         rows = reporter.fetch(scope, target)
+        headers = reporter.headers()
     except Exception as e:
         logger.error(f"❌ Error ejecutando reporter: {e}")
         typer.echo("Error: Falló la ejecución del reporter de DB Backups.")
         raise typer.Exit(code=1)
 
-    headers = reporter.headers()
+    # Exportación genérica
     export_to_excel(rows, headers, output)
     logger.info(f"✅ Reporte guardado en {output}")
 
+    # Resumen
     summary_text = (
         f"Resumen ejecución - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
         f"Reporter: DB Backups\n"
@@ -76,6 +111,7 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
         f.write("\n" + "="*60 + "\n")
         f.write(summary_text)
 
+    # Envío de correo opcional
     if send_mail:
         email_cfg = loader.email_settings()
         recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]

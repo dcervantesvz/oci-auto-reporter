@@ -1,32 +1,29 @@
 #!/usr/bin/env python3
 from typing import List, Dict, Optional, Mapping, Union
 import oci
+import pytz
+from tqdm import tqdm
+
 from utils.config_loader import ConfigLoader
 from core.logger import get_logger
-import pytz
-from tqdm import tqdm   # <-- NUEVO
+from core.reporter import Reporter   # <-- HERENCIA
 
 logger = get_logger(__name__)
-# Definir tu zona horaria local
 LOCAL_TZ = pytz.timezone("America/Mexico_City")
 
-class DbBackupReporter:
+
+class DbBackupReporter(Reporter):
     def __init__(self, config: Optional[Mapping[str, str]] = None) -> None:
-        # Cargar configuración OCI (perfil DEFAULT)
+        super().__init__()  # inicializa self.stats desde Reporter
+
+        # Configuración OCI
         self.config = config or oci.config.from_file()
         self.db_client = oci.database.DatabaseClient(self.config)
         self.identity_client = oci.identity.IdentityClient(self.config)
         self.compartment_cache: Dict[str, str] = {}
 
-        # Contadores para resumen
-        self.stats = {
-            "processed": 0,
-            "success": 0,
-            "warnings": 0,
-            "errors": 0,
-        }
-
     def headers(self) -> List[str]:
+        """Columnas del Excel para DB Backups."""
         return [
             "compartment_name",
             "dbsystem_name",
@@ -43,16 +40,14 @@ class DbBackupReporter:
             return self.compartment_cache[comp_id]
         try:
             resp = self.identity_client.get_compartment(comp_id)
-            if resp and resp.data:
-                name = resp.data.name
-            else:
-                name = "UNKNOWN"
+            name = resp.data.name if resp and resp.data else "UNKNOWN"
         except Exception:
             name = "UNKNOWN"
         self.compartment_cache[comp_id] = name
         return name
 
     def fetch(self, scope: str, target: str) -> List[Dict[str, str]]:
+        """Obtiene los backups según el scope y target."""
         loader = ConfigLoader()
         rows: List[Dict[str, str]] = []
         ids: List[str] = []
@@ -82,7 +77,6 @@ class DbBackupReporter:
         total = len(ids)
         logger.info(f"🔎 Se encontraron {total} DB Systems para procesar.")
 
-        # Barra de progreso en consola
         for idx, dbsystem_id in enumerate(tqdm(ids, desc="Procesando DB Systems", unit="dbsystem"), start=1):
             logger.info(f"➡ Procesando DB System {idx}/{total} (ID={dbsystem_id})...")
             rows.extend(self._process_dbsystem(dbsystem_id))
