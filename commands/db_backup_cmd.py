@@ -7,6 +7,7 @@ from core.excel_exporter import export_to_excel
 from core.email_client import send_email
 from reporters.db_backup import DbBackupReporter
 from core.logger import get_logger
+from core.email_templates import build_email_body
 
 logger = get_logger(__name__)
 db_app = typer.Typer(help="Reportes de DB Systems")
@@ -40,7 +41,7 @@ def validate_target(scope: str, target: str, loader: ConfigLoader):
 @db_app.command("ids")
 def db_backup_ids(
     target: str = typer.Argument(..., help="Sección en resources.ini"),
-    output: str = typer.Option("output/db_backup.xlsx", help="Ruta del archivo Excel"),
+    output: str = typer.Option("output/db_backup_ids.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
 ):
     _run_db_backup("ids", target, output, send_mail)
@@ -49,7 +50,7 @@ def db_backup_ids(
 @db_app.command("compartment")
 def db_backup_compartment(
     target: str = typer.Argument(..., help="Sección en compartments.ini"),
-    output: str = typer.Option("output/db_backup.xlsx", help="Ruta del archivo Excel"),
+    output: str = typer.Option("output/db_backup_compartment.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
 ):
     _run_db_backup("compartment", target, output, send_mail)
@@ -58,7 +59,7 @@ def db_backup_compartment(
 @db_app.command("tenancy")
 def db_backup_tenancy(
     target: str = typer.Argument(..., help="TENANCY"),
-    output: str = typer.Option("output/db_backup.xlsx", help="Ruta del archivo Excel"),
+    output: str = typer.Option("output/db_backup_tenancy.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
 ):
     _run_db_backup("tenancy", target, output, send_mail)
@@ -68,7 +69,7 @@ def db_backup_tenancy(
 
 def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
     if scope not in VALID_SCOPES:
-        logger.error(f"❌ Scope inválido: {scope}")
+        logger.error(f"Scope inválido: {scope}")
         typer.echo(f"Error: Scope inválido '{scope}'. Usa uno de: {', '.join(VALID_SCOPES)}")
         raise typer.Exit(code=1)
 
@@ -79,17 +80,17 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
 
         # Reporter consistente con la interfaz base Reporter
         reporter = DbBackupReporter()
-        logger.info(f"▶ Ejecutando reporter de DB Backups con scope={scope}, target={target}")
+        logger.info(f"Ejecutando reporter de DB Backups con scope={scope}, target={target}")
         rows = reporter.fetch(scope, target)
         headers = reporter.headers()
     except Exception as e:
-        logger.error(f"❌ Error ejecutando reporter: {e}")
+        logger.error(f"Error ejecutando reporter: {e}")
         typer.echo("Error: Falló la ejecución del reporter de DB Backups.")
         raise typer.Exit(code=1)
 
     # Exportación genérica
     export_to_excel(rows, headers, output)
-    logger.info(f"✅ Reporte guardado en {output}")
+    logger.info(f"Reporte guardado en {output}")
 
     # Resumen
     summary_text = (
@@ -115,6 +116,13 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
     if send_mail:
         email_cfg = loader.email_settings()
         recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]
+        body = build_email_body(
+            reporter_name="DB Backups",
+            scope=scope,
+            target=target,
+            output=output,
+            description="Reporte para obtener el último backup de las databases"
+        )
         send_email(
             smtp_host=email_cfg["smtp_host"],
             smtp_port=int(email_cfg["smtp_port"]),
@@ -123,7 +131,6 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
             sender=email_cfg["sender_email"],
             recipients=recipients,
             subject="Reporte de Backups DB Systems",
-            body="Se adjunta el reporte generado.",
+            body=body,
             attachment_path=output,
         )
-        logger.info("📧 Reporte enviado por correo.")

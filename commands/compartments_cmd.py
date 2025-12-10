@@ -8,6 +8,7 @@ from core.excel_exporter import export_to_excel
 from core.email_client import send_email
 from reporters.compartments_list import CompartmentReporter
 from core.logger import get_logger
+from core.email_templates import build_email_body
 
 logger = get_logger(__name__)
 comp_app = typer.Typer(help="Reportes de Compartments", invoke_without_command=True)
@@ -21,10 +22,10 @@ def _execute(output: str, send_mail: bool):
     loader = ConfigLoader()
     reporter = CompartmentReporter()
 
-    logger.info("▶ Ejecutando reporter de Compartments...")
+    logger.info("Ejecutando reporter de Compartments...")
     rows = reporter.fetch(scope="", target="")  # función para reportear
     export_to_excel(rows, reporter.headers(), output)
-    logger.info(f"✅ Reporte de Compartments guardado en {output}")
+    logger.info(f"Reporte de Compartments guardado en {output}")
 
     # ------------------ RESUMEN ------------------
     summary_text = (
@@ -48,6 +49,13 @@ def _execute(output: str, send_mail: bool):
     if send_mail:
         email_cfg = loader.email_settings()
         recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]
+        body = build_email_body(
+            reporter_name="DB Backups",
+            scope="tenancy",
+            target="tenancy",
+            output=output,
+            description="Reporte para obtener la lista completa de compartments y subcompartments"
+        )
         send_email(
             smtp_host=email_cfg["smtp_host"],
             smtp_port=int(email_cfg["smtp_port"]),
@@ -56,16 +64,15 @@ def _execute(output: str, send_mail: bool):
             sender=email_cfg["sender_email"],
             recipients=recipients,
             subject="Reporte de Compartments",
-            body="Se adjunta el reporte generado.",
+            body =body,
             attachment_path=output,
         )
-        logger.info("📧 Reporte de Compartments enviado por correo.")
 
 
 # ------------------ COMANDO PRINCIPAL ------------------
 @comp_app.callback()
 def compartments_default(
-    output: str = typer.Option("output/compartments.xlsx", help="Ruta del archivo Excel"),
+    output: str = typer.Option("output/compartments_list.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
 ):
     _execute(output, send_mail)
