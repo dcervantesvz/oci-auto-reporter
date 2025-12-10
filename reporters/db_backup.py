@@ -4,6 +4,7 @@ import oci
 from utils.config_loader import ConfigLoader
 from core.logger import get_logger
 import pytz
+from tqdm import tqdm   # <-- NUEVO
 
 logger = get_logger(__name__)
 # Definir tu zona horaria local
@@ -81,7 +82,8 @@ class DbBackupReporter:
         total = len(ids)
         logger.info(f"🔎 Se encontraron {total} DB Systems para procesar.")
 
-        for idx, dbsystem_id in enumerate(ids, start=1):
+        # Barra de progreso en consola
+        for idx, dbsystem_id in enumerate(tqdm(ids, desc="Procesando DB Systems", unit="dbsystem"), start=1):
             logger.info(f"➡ Procesando DB System {idx}/{total} (ID={dbsystem_id})...")
             rows.extend(self._process_dbsystem(dbsystem_id))
 
