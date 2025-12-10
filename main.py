@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import typer
 from pathlib import Path
+from datetime import datetime
 from utils.config_loader import ConfigLoader
 from core.excel_exporter import export_to_excel
 from core.email_client import send_email
@@ -38,13 +39,26 @@ def run(
     export_to_excel(rows, headers, output)
     logger.info(f"✅ Reporte guardado en {output}")
 
-    # Mostrar resumen
-    summary_text = reporter.summary()
+    # Crear resumen enriquecido
+    summary_text = (
+        f"Resumen ejecución - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"Reporter: DB Backups\n"
+        f"Scope: {scope}\n"
+        f"Target: {target}\n"
+        f"Archivo Excel: {output}\n\n"
+        f"Totales:\n"
+        f"  Procesados:   {reporter.stats['processed']}\n"
+        f"  Éxitos:       {reporter.stats['success']}\n"
+        f"  Advertencias: {reporter.stats['warnings']}\n"
+        f"  Errores:      {reporter.stats['errors']}\n"
+    )
+
     print(summary_text)
 
     # Guardar resumen en archivo aparte
     Path("output/logs").mkdir(parents=True, exist_ok=True)
-    with open("output/logs/db_backup_summary.log", "w", encoding="utf-8") as f:
+    with open("output/logs/db_backup_summary.log", "a", encoding="utf-8") as f:
+        f.write("\n" + "="*60 + "\n")  # separador entre ejecuciones
         f.write(summary_text)
 
     # Enviar por correo si se solicita
