@@ -16,7 +16,6 @@ VALID_SCOPES = {"ids", "compartment", "tenancy"}
 
 
 # ------------------ VALIDACIÓN TEMPRANA ------------------
-
 def validate_target(scope: str, target: str, loader: ConfigLoader):
     """
     Valida que el target exista en el archivo correspondiente antes de ejecutar el reporter.
@@ -37,14 +36,14 @@ def validate_target(scope: str, target: str, loader: ConfigLoader):
 
 
 # ------------------ COMANDOS ------------------
-
 @db_app.command("ids")
 def db_backup_ids(
     target: str = typer.Argument(..., help="Sección en resources.ini"),
     output: str = typer.Option("output/db_backup_ids.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
+    cleanup: bool = typer.Option(False, help="Eliminar el archivo Excel después de la ejecución"),
 ):
-    _run_db_backup("ids", target, output, send_mail)
+    _run_db_backup("ids", target, output, send_mail, cleanup)
 
 
 @db_app.command("compartment")
@@ -52,8 +51,9 @@ def db_backup_compartment(
     target: str = typer.Argument(..., help="Sección en compartments.ini"),
     output: str = typer.Option("output/db_backup_compartment.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
+    cleanup: bool = typer.Option(False, help="Eliminar el archivo Excel después de la ejecución"),
 ):
-    _run_db_backup("compartment", target, output, send_mail)
+    _run_db_backup("compartment", target, output, send_mail, cleanup)
 
 
 @db_app.command("tenancy")
@@ -61,13 +61,13 @@ def db_backup_tenancy(
     target: str = typer.Argument(..., help="TENANCY"),
     output: str = typer.Option("output/db_backup_tenancy.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
+    cleanup: bool = typer.Option(False, help="Eliminar el archivo Excel después de la ejecución"),
 ):
-    _run_db_backup("tenancy", target, output, send_mail)
+    _run_db_backup("tenancy", target, output, send_mail, cleanup)
 
 
 # ------------------ EJECUCIÓN ------------------
-
-def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
+def _run_db_backup(scope: str, target: str, output: str, send_mail: bool, cleanup: bool):
     if scope not in VALID_SCOPES:
         logger.error(f"Scope inválido: {scope}")
         typer.echo(f"Error: Scope inválido '{scope}'. Usa uno de: {', '.join(VALID_SCOPES)}")
@@ -78,7 +78,6 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
         # Validación temprana antes de ejecutar el reporter
         validate_target(scope, target, loader)
 
-        # Reporter consistente con la interfaz base Reporter
         reporter = DbBackupReporter()
         logger.info(f"Ejecutando reporter de DB Backups con scope={scope}, target={target}")
         rows = reporter.fetch(scope, target)
@@ -90,9 +89,8 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
 
     # Exportación genérica
     export_to_excel(rows, headers, output)
-    logger.info(f"Reporte guardado en {output}")
 
-    # Resumen
+    # ------------------ RESUMEN ------------------
     summary_text = (
         f"Resumen ejecución - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
         f"Reporter: DB Backups\n"
@@ -112,7 +110,7 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
         f.write("\n" + "="*60 + "\n")
         f.write(summary_text)
 
-    # Envío de correo opcional
+    # ------------------ ENVÍO DE CORREO ------------------
     if send_mail:
         email_cfg = loader.email_settings()
         recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]
@@ -134,3 +132,11 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool):
             body=body,
             attachment_path=output,
         )
+        logger.info("Reporte de DB Backups enviado por correo.")
+
+    # ------------------ LIMPIEZA OPCIONAL ------------------
+    if cleanup and Path(output).exists():
+        Path(output).unlink()
+        logger.info(f"Archivo {output} eliminado después de la ejecución.")
+    else:
+        logger.info(f"Reporte guardado en {output}")

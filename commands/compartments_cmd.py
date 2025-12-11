@@ -15,7 +15,7 @@ comp_app = typer.Typer(help="Reportes de Compartments", invoke_without_command=T
 
 
 # ------------------ EJECUCIÓN ------------------
-def _execute(output: str, send_mail: bool):
+def _execute(output: str, send_mail: bool, cleanup: bool):
     """
     Lógica compartida para ejecutar el reporter y manejar exportación/correo/resumen.
     """
@@ -25,7 +25,7 @@ def _execute(output: str, send_mail: bool):
     logger.info("Ejecutando reporter de Compartments...")
     rows = reporter.fetch(scope="", target="")  # función para reportear
     export_to_excel(rows, reporter.headers(), output)
-    logger.info(f"Reporte de Compartments guardado en {output}")
+    
 
     # ------------------ RESUMEN ------------------
     summary_text = (
@@ -50,9 +50,9 @@ def _execute(output: str, send_mail: bool):
         email_cfg = loader.email_settings()
         recipients = [r.strip() for r in email_cfg["default_recipients"].split(",") if r.strip()]
         body = build_email_body(
-            reporter_name="DB Backups",
+            reporter_name="Compartments",
             scope="tenancy",
-            target="tenancy",
+            target="TENANCY",
             output=output,
             description="Reporte para obtener la lista completa de compartments y subcompartments"
         )
@@ -64,9 +64,17 @@ def _execute(output: str, send_mail: bool):
             sender=email_cfg["sender_email"],
             recipients=recipients,
             subject="Reporte de Compartments",
-            body =body,
+            body=body,
             attachment_path=output,
         )
+        logger.info("Reporte de Compartments enviado por correo.")
+
+    # ------------------ LIMPIEZA OPCIONAL ------------------
+    if cleanup and Path(output).exists():
+        Path(output).unlink()
+        logger.info(f"Archivo {output} eliminado después de la ejecución.")
+    else:
+        logger.info(f"Reporte de Compartments guardado en {output}")
 
 
 # ------------------ COMANDO PRINCIPAL ------------------
@@ -74,5 +82,6 @@ def _execute(output: str, send_mail: bool):
 def compartments_default(
     output: str = typer.Option("output/compartments_list.xlsx", help="Ruta del archivo Excel"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
+    cleanup: bool = typer.Option(False, help="Eliminar el archivo Excel después de la ejecución"),
 ):
-    _execute(output, send_mail)
+    _execute(output, send_mail, cleanup)
