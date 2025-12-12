@@ -31,8 +31,9 @@ class DbBackupReporter(Reporter):
             "backup_name",
             "backup_state",
             "backup_type",
-            "backup_time_created_utc",
-            "backup_time_created_mexico",
+            "backup_time_created",
+            "backup_time_end",
+            "duration"
         ]
 
     def _get_compartment_name(self, comp_id: str) -> str:
@@ -75,7 +76,7 @@ class DbBackupReporter(Reporter):
             raise ValueError(f"Scope desconocido: {scope}")
 
         total = len(ids)
-        logger.info(f"🔎 Se encontraron {total} DB Systems para procesar.")
+        logger.info(f"Se encontraron {total} DB Systems para procesar.")
 
         for idx, dbsystem_id in enumerate(tqdm(ids, desc="Procesando DB Systems", unit="dbsystem"), start=1):
             logger.info(f"➡ Procesando DB System {idx}/{total} (ID={dbsystem_id})...")
@@ -95,7 +96,7 @@ class DbBackupReporter(Reporter):
             compartment_id = dbsystem.compartment_id or ""
             compartment_name = self._get_compartment_name(compartment_id)
 
-            logger.info(f"✔ DB System '{dbsystem_name}' en compartimento '{compartment_name}' obtenido correctamente.")
+            logger.info(f"DB System '{dbsystem_name}' en compartimento '{compartment_name}' obtenido correctamente.")
 
             db_homes = self.db_client.list_db_homes(
                 compartment_id=compartment_id, db_system_id=dbsystem_id
@@ -103,7 +104,7 @@ class DbBackupReporter(Reporter):
 
             if not db_homes:
                 self.stats["warnings"] += 1
-                logger.warning(f"⚠ DB System '{dbsystem_name}' no tiene DB Homes.")
+                logger.warning(f"DB System '{dbsystem_name}' no tiene DB Homes.")
                 rows.append({
                     "compartment_name": compartment_name,
                     "dbsystem_name": dbsystem_name,
@@ -111,8 +112,9 @@ class DbBackupReporter(Reporter):
                     "backup_name": "",
                     "backup_state": "NO_DB_HOME",
                     "backup_type": "",
-                    "backup_time_created_utc": "",
-                    "backup_time_created_mexico": "",
+                    "backup_time_created": "",
+                    "backup_time_end": "",
+                    "duration": "",
                 })
                 return rows
 
@@ -131,10 +133,11 @@ class DbBackupReporter(Reporter):
                         latest = backups[0]
                         self.stats["success"] += 1
 
-                        utc_time = latest.time_started.strftime("%Y-%m-%d %H:%M:%S UTC") if latest.time_started else ""
-                        local_time = latest.time_started.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S %Z") if latest.time_started else ""
+                        time_created_utc = latest.time_started.strftime("%Y-%m-%d %H:%M:%S UTC") if latest.time_started else ""
+                        time_end_utc = latest.time_ended.strftime("%Y-%m-%d %H:%M:%S UTC") if latest.time_ended else ""
+                        duration = latest.time_ended - latest.time_started
 
-                        logger.info(f"✔ Backup encontrado para DB '{db_name}' en DB System '{dbsystem_name}'.")
+                        logger.info(f"Backup encontrado para DB '{db_name}' en DB System '{dbsystem_name}'.")
 
                         rows.append({
                             "compartment_name": compartment_name,
@@ -143,12 +146,13 @@ class DbBackupReporter(Reporter):
                             "backup_name": latest.display_name or "",
                             "backup_state": latest.lifecycle_state or "",
                             "backup_type": latest.type or "",
-                            "backup_time_created_utc": utc_time,
-                            "backup_time_created_mexico": local_time,
+                            "backup_time_created": time_created_utc,
+                            "backup_time_end": time_end_utc,
+                            "duration": duration,
                         })
                     else:
                         self.stats["warnings"] += 1
-                        logger.warning(f"⚠ DB '{db_name}' en DB System '{dbsystem_name}' no tiene backups.")
+                        logger.warning(f"DB '{db_name}' en DB System '{dbsystem_name}' no tiene backups.")
                         rows.append({
                             "compartment_name": compartment_name,
                             "dbsystem_name": dbsystem_name,
@@ -156,12 +160,13 @@ class DbBackupReporter(Reporter):
                             "backup_name": "",
                             "backup_state": "NO_BACKUP",
                             "backup_type": "",
-                            "backup_time_created_utc": "",
-                            "backup_time_created_mexico": "",
+                            "backup_time_created": "",
+                            "backup_time_end": "",
+                            "duration": "",
                         })
             if not databases_found:
                 self.stats["warnings"] += 1
-                logger.warning(f"⚠ DB System '{dbsystem_name}' no tiene bases de datos.")
+                logger.warning(f"DB System '{dbsystem_name}' no tiene bases de datos.")
                 rows.append({
                     "compartment_name": compartment_name,
                     "dbsystem_name": dbsystem_name,
@@ -169,11 +174,13 @@ class DbBackupReporter(Reporter):
                     "backup_name": "",
                     "backup_state": "NO_DATABASE",
                     "backup_type": "",
-                    "backup_time_created_utc": "",
-                    "backup_time_created_mexico": "",
+                    "backup_time_created": "",
+                    "backup_time_end": "",
+                    "duration": "",
+
                 })
         except Exception as e:
-            logger.error(f"❌ Error procesando DB System {dbsystem_id}: {e}")
+            logger.error(f"Error procesando DB System {dbsystem_id}: {e}")
             self.stats["errors"] += 1
             rows.append({
                 "compartment_name": "ERROR",
@@ -182,8 +189,10 @@ class DbBackupReporter(Reporter):
                 "backup_name": "",
                 "backup_state": "DBSYSTEM_NOT_FOUND_OR_ACCESS_DENIED",
                 "backup_type": "",
-                "backup_time_created_utc": "",
-                "backup_time_created_mexico": "",
+                "backup_time_created": "",
+                "backup_time_end": "",
+                "duration": "",
+
             })
         return rows
 

@@ -39,30 +39,39 @@ def validate_target(scope: str, target: str, loader: ConfigLoader):
 @db_app.command("ids")
 def db_backup_ids(
     target: str = typer.Argument(..., help="Sección en resources.ini"),
-    output: str = typer.Option("output/db_backup_ids.xlsx", help="Ruta del archivo Excel"),
+    output: str = typer.Option(None, help="Ruta del archivo Excel. Por defecto: output/db_backup_[target].xlsx"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
     cleanup: bool = typer.Option(False, help="Eliminar el archivo Excel después de la ejecución"),
 ):
+    # Lógica para generar el nombre si no se proporcionó
+    if output is None:
+        output = f"output/db_backup_{target}.xlsx"
     _run_db_backup("ids", target, output, send_mail, cleanup)
 
 
 @db_app.command("compartment")
 def db_backup_compartment(
     target: str = typer.Argument(..., help="Sección en compartments.ini"),
-    output: str = typer.Option("output/db_backup_compartment.xlsx", help="Ruta del archivo Excel"),
+    output: str = typer.Option(None, help="Ruta del archivo Excel. Por defecto: output/db_backup_[target].xlsx"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
     cleanup: bool = typer.Option(False, help="Eliminar el archivo Excel después de la ejecución"),
 ):
+    # Lógica para generar el nombre si no se proporcionó
+    if output is None:
+        output = f"output/db_backup_{target}.xlsx"
     _run_db_backup("compartment", target, output, send_mail, cleanup)
 
 
 @db_app.command("tenancy")
 def db_backup_tenancy(
-    target: str = typer.Argument(..., help="TENANCY"),
-    output: str = typer.Option("output/db_backup_tenancy.xlsx", help="Ruta del archivo Excel"),
+    target: str = "TENANCY",
+    output: str = typer.Option(None, help="Ruta del archivo Excel. Por defecto: output/db_backup_[target].xlsx"),
     send_mail: bool = typer.Option(False, help="Enviar reporte por correo"),
     cleanup: bool = typer.Option(False, help="Eliminar el archivo Excel después de la ejecución"),
 ):
+    # Lógica para generar el nombre si no se proporcionó
+    if output is None:
+        output = f"output/db_backup_{target}.xlsx"
     _run_db_backup("tenancy", target, output, send_mail, cleanup)
 
 
@@ -90,25 +99,6 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool, cleanu
     # Exportación genérica
     export_to_excel(rows, headers, output)
 
-    # ------------------ RESUMEN ------------------
-    summary_text = (
-        f"Resumen ejecución - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
-        f"Reporter: DB Backups\n"
-        f"Scope: {scope}\n"
-        f"Target: {target}\n"
-        f"Archivo Excel: {output}\n\n"
-        f"Totales:\n"
-        f"  Procesados:   {reporter.stats['processed']}\n"
-        f"  Éxitos:       {reporter.stats['success']}\n"
-        f"  Advertencias: {reporter.stats['warnings']}\n"
-        f"  Errores:      {reporter.stats['errors']}\n"
-    )
-    print(summary_text)
-
-    Path("output/logs").mkdir(parents=True, exist_ok=True)
-    with open("output/logs/db_backup_summary.log", "a", encoding="utf-8") as f:
-        f.write("\n" + "="*60 + "\n")
-        f.write(summary_text)
 
     # ------------------ ENVÍO DE CORREO ------------------
     if send_mail:
@@ -140,3 +130,23 @@ def _run_db_backup(scope: str, target: str, output: str, send_mail: bool, cleanu
         logger.info(f"Archivo {output} eliminado después de la ejecución.")
     else:
         logger.info(f"Reporte guardado en {output}")
+
+    # ------------------ RESUMEN ------------------
+    summary_text = (
+        f"Resumen ejecución - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"Reporter: DB Backups\n"
+        f"Scope: {scope}\n"
+        f"Target: {target}\n"
+        f"Archivo Excel: {output}\n\n"
+        f"Totales:\n"
+        f"  Procesados:   {reporter.stats['processed']}\n"
+        f"  Éxitos:       {reporter.stats['success']}\n"
+        f"  Advertencias: {reporter.stats['warnings']}\n"
+        f"  Errores:      {reporter.stats['errors']}\n"
+    )
+    print(summary_text)
+
+    Path("output/logs").mkdir(parents=True, exist_ok=True)
+    with open("output/logs/db_backup_summary.log", "a", encoding="utf-8") as f:
+        f.write("\n" + "="*60 + "\n")
+        f.write(summary_text)
