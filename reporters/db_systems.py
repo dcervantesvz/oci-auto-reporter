@@ -1,39 +1,61 @@
 #!/usr/bin/env python3
-from typing import List, Dict, Optional, Mapping, Union
+from typing import List, Dict, Optional, Mapping, Union, Any
 import oci
 import pytz
 from tqdm import tqdm
-import typer
 
 from utils.config_loader import ConfigLoader
 from core.logger import get_logger
 from core.reporter import Reporter
 
 logger = get_logger(__name__)
-db_system_app = typer.Typer(help="Reportes de DB Systems (información general)")
-
 LOCAL_TZ = pytz.timezone("America/Mexico_City")
 
 
 class DbSystemReporter(Reporter):
     def __init__(self, config: Optional[Mapping[str, str]] = None) -> None:
-        super().__init__()  # Inicializa self.stats desde Reporter
+        super().__init__()
 
         # Configuración OCI
         self.config = config or oci.config.from_file()
         self.db_client = oci.database.DatabaseClient(self.config)
         self.identity_client = oci.identity.IdentityClient(self.config)
-        # Cliente de Red (VCN) para resolver IDs de Private IP (SCAN/VIP) y VNIC
         self.network_client = oci.core.VirtualNetworkClient(self.config)
 
         self.compartment_cache: Dict[str, str] = {}
 
     def headers(self) -> List[str]:
-        """Columnas del Excel para DB Systems."""
+        """Columnas del Excel para DB Systems enriquecidas con detalles de Database."""
         return [
+            # Contexto
             "compartment_name",
+            "region",
+
+            # Identidad de DB System y DB Home/Database
             "dbsystem_name",
+            "db_home_name",
             "database_name",
+            "db_unique_name",
+            "oracle_sid_prefix",
+
+            # Database specifics
+            "is_cdb",
+            "character_set",
+            "ncharacter_set",
+
+            # Connection strings (database)
+            "connection_string_easy",
+            "connection_string_long",
+
+            # Backup config (database)
+            "automatic_backup_enabled",
+            "backup_destination",
+            "backup_retention_period_days",
+            "auto_full_backup_day",
+            "last_completed_backup",
+            "last_failed_backup",
+
+            # DB System details
             "cluster_name",
             "database_edition",
             "license_model",
@@ -47,15 +69,16 @@ class DbSystemReporter(Reporter):
             "hostname",
             "lifecycle_state",
             "time_created",
+
+            # Network (resuelto vía VCN)
             "node_details",
             "scan_ips",
             "vip_ips",
-            "region",
-            "backup_policy",
+
+            # Extras de DB System
             "scan_dns_name",
             "data_storage_percentage",
         ]
-
     def _get_compartment_name(self, comp_id: str) -> str:
         """Cachea y devuelve el nombre del compartimento por su OCID."""
         if comp_id in self.compartment_cache:
@@ -68,11 +91,20 @@ class DbSystemReporter(Reporter):
         self.compartment_cache[comp_id] = name
         return name
 
+    def _format_datetime(self, oci_datetime: Any) -> str:
+        """Convierte datetime de OCI a string local; si falla, devuelve str crudo."""
+        if oci_datetime:
+            try:
+                return oci_datetime.astimezone(LOCAL_TZ).strftime("%Y-%m-%d %H:%M:%S")
+            except Exception:
+                return str(oci_datetime)
+        return ""
+
     def fetch(self, scope: str, target: str) -> List[Dict[str, str]]:
         """
         Obtiene los DB Systems según el scope y target:
         - ids: usa resources.ini -> sección con lista de ocids de DB Systems
-        - compartment: usa compartments.ini -> sección con lista de compartimentos y consulta sus DB Systems
+        - compartment: usa compartments.ini -> lista de compartimentos y consulta sus DB Systems
         - tenancy: recorre todos los compartimentos accesibles de la tenancy y consulta sus DB Systems
         """
         loader = ConfigLoader()
@@ -109,44 +141,41 @@ class DbSystemReporter(Reporter):
             rows.extend(self._process_dbsystem(dbsystem_id))
 
         return rows
-        
+
     def _get_network_details(self, dbsystem_id: str, dbsystem) -> Dict[str, str]:
         """
-        Obtiene los detalles de red (SCAN, VIP y nodos) realizando llamadas a la API de VCN.
-        - Resuelve OCIDs de PrivateIP (SCAN/VIP) a direcciones IP.
-        - Obtiene detalles de VNIC para las IPs privadas/públicas del host.
+        Obtiene detalles de red (SCAN/VIP y nodos) via VirtualNetworkClient.
+        - Resuelve OCIDs de PrivateIP (SCAN/VIP) a direcciones y nombres.
+        - Obtiene detalles de VNIC para IPs privadas/públicas por nodo.
         """
         formatted_text_scan = ""
         formatted_text_vip = ""
         formatted_text_nodes = ""
         compartment_id = dbsystem.compartment_id
 
-        # 1. OBTENER SCAN IPs
-        # dbsystem.scan_ip_ids contiene OCIDs. Se llama a get_private_ip para resolver la IP y el nombre.
+        # SCAN IPs
         scan_ip_details: List[str] = []
-        for scan_ip_id in getattr(dbsystem, "scan_ip_ids", []):
+        for scan_ip_id in getattr(dbsystem, "scan_ip_ids", []) or []:
             try:
                 private_ip_data = self.network_client.get_private_ip(scan_ip_id).data
                 scan_ip_details.append(f"{private_ip_data.ip_address} - {private_ip_data.display_name}")
             except oci.exceptions.ServiceError as e:
                 logger.warning(f"Error obteniendo SCAN IP ({scan_ip_id}): {e.message}")
                 scan_ip_details.append(f"Error: {scan_ip_id}")
-        formatted_text_scan = ', '.join(scan_ip_details)
+        formatted_text_scan = ", ".join(scan_ip_details)
 
-        # 2. OBTENER VIP IPs
-        # dbsystem.vip_ids contiene OCIDs. Se llama a get_private_ip para resolver la IP y el nombre.
+        # VIP IPs
         vip_details: List[str] = []
-        for vip_id in getattr(dbsystem, "vip_ids", []):
+        for vip_id in getattr(dbsystem, "vip_ids", []) or []:
             try:
                 private_ip_data = self.network_client.get_private_ip(vip_id).data
                 vip_details.append(f"{private_ip_data.ip_address} - {private_ip_data.display_name}")
             except oci.exceptions.ServiceError as e:
                 logger.warning(f"Error obteniendo VIP IP ({vip_id}): {e.message}")
                 vip_details.append(f"Error: {vip_id}")
-        formatted_text_vip = ', '.join(vip_details)
+        formatted_text_vip = ", ".join(vip_details)
 
-        # 3. OBTENER DETALLES DE NODOS
-        # Se listan los nodos y se usa el vnic_id para obtener la IP privada/pública del host.
+        # Nodos (VNIC -> hostname, private/public IP, lifecycle)
         node_details_list: List[str] = []
         try:
             nodes = self.db_client.list_db_nodes(
@@ -155,22 +184,22 @@ class DbSystemReporter(Reporter):
             ).data or []
 
             for node in nodes:
-                vnic_id = getattr(node, 'vnic_id', None)
+                vnic_id = getattr(node, "vnic_id", None)
                 if not vnic_id:
                     continue
                 try:
                     vnic = self.network_client.get_vnic(vnic_id).data
                     node_details_list.append(
-                        f"{vnic.hostname_label or node.hostname} - "
-                        f"{vnic.private_ip or node.ip_address} - "
-                        f"{vnic.public_ip or 'N/A'} - "
+                        f"{(vnic.hostname_label or node.hostname) or ''} - "
+                        f"{(vnic.private_ip or node.ip_address) or ''} - "
+                        f"{(vnic.public_ip or 'N/A')} - "
                         f"{vnic.lifecycle_state}"
                     )
                 except oci.exceptions.ServiceError as e:
-                    logger.warning(f"Error obteniendo VNIC para nodo {node.hostname}: {e.message}")
-                    node_details_list.append(f"{node.hostname} - Error al obtener VNIC")
+                    logger.warning(f"Error obteniendo VNIC para nodo {getattr(node, 'hostname', '')}: {e.message}")
+                    node_details_list.append(f"{getattr(node, 'hostname', '')} - Error al obtener VNIC")
 
-            formatted_text_nodes = '\n'.join(node_details_list)
+            formatted_text_nodes = "\n".join(node_details_list)
 
         except oci.exceptions.ServiceError as e:
             logger.error(f"Error al listar nodos para DB System {dbsystem_id}: {e.message}")
@@ -179,16 +208,10 @@ class DbSystemReporter(Reporter):
         return {
             "node_details": formatted_text_nodes,
             "scan_ips": formatted_text_scan,
-            "vip_ips": formatted_text_vip
+            "vip_ips": formatted_text_vip,
         }
-
     def _process_dbsystem(self, dbsystem_id: str) -> List[Dict[str, str]]:
-        """
-        Procesa un DB System:
-        - Obtiene sus atributos y detalles de red.
-        - Obtiene sus DB Homes y Databases para planchar información a nivel fila.
-        - Actualiza contadores en self.stats.
-        """
+        """Procesa un DB System y sus Databases para generar filas completas."""
         rows: List[Dict[str, str]] = []
         self.stats["processed"] += 1
         try:
@@ -196,174 +219,136 @@ class DbSystemReporter(Reporter):
             if not resp or not resp.data:
                 raise RuntimeError("DB System no encontrado")
             dbsystem = resp.data
-            dbsystem_name = dbsystem.display_name or ""
             compartment_id = dbsystem.compartment_id or ""
             compartment_name = self._get_compartment_name(compartment_id)
 
-            logger.info(f"DB System '{dbsystem_name}' en compartimento '{compartment_name}' obtenido correctamente.")
-
-            # Obtener los detalles de red resueltos (SCAN, VIP, Nodos)
+            # Resolver detalles de red
             network_info = self._get_network_details(dbsystem_id, dbsystem)
 
-            # DB Homes del DB System
+            # DB Homes
             db_homes = self.db_client.list_db_homes(
                 compartment_id=compartment_id, db_system_id=dbsystem_id
             ).data or []
 
-            databases_found = False
-
             if not db_homes:
                 self.stats["warnings"] += 1
-                logger.warning(f"DB System '{dbsystem_name}' no tiene DB Homes.")
-                rows.append(self._row_from_dbsystem(
-                    dbsystem=dbsystem,
-                    compartment_name=compartment_name,
-                    database_name="",
-                    network_info=network_info,
-                    db=None, # Pasar None ya que no hay objeto Database
-                ))
+                logger.warning(f"DB System '{dbsystem.display_name}' no tiene DB Homes.")
+                rows.append(self._row_from_dbsystem(dbsystem, compartment_name, None, None, network_info))
                 return rows
 
             for db_home in db_homes:
                 databases = self.db_client.list_databases(
                     compartment_id=compartment_id, db_home_id=db_home.id
                 ).data or []
-                if databases:
-                    databases_found = True
+                if not databases:
+                    self.stats["warnings"] += 1
+                    rows.append(self._row_from_dbsystem(dbsystem, compartment_name, db_home, None, network_info))
                 for db in databases:
-                    db_name = db.db_name or ""
-                    rows.append(self._row_from_dbsystem(
-                        dbsystem=dbsystem,
-                        compartment_name=compartment_name,
-                        database_name=db_name,
-                        network_info=network_info,
-                        db=db, # Pasar el objeto Database para extraer detalles de almacenamiento
-                    ))
+                    rows.append(self._row_from_dbsystem(dbsystem, compartment_name, db_home, db, network_info))
                     self.stats["success"] += 1
-
-            if not databases_found:
-                self.stats["warnings"] += 1
-                logger.warning(f"DB System '{dbsystem_name}' no tiene bases de datos.")
-                rows.append(self._row_from_dbsystem(
-                    dbsystem=dbsystem,
-                    compartment_name=compartment_name,
-                    database_name="",
-                    network_info=network_info,
-                    db=None, # Pasar None ya que no hay objeto Database
-                ))
 
         except Exception as e:
             logger.error(f"Error procesando DB System {dbsystem_id}: {e}")
             self.stats["errors"] += 1
-            # Fila de error para el DB System que falló
-            rows.append({
-                "compartment_name": "ERROR",
-                "dbsystem_name": "ERROR",
-                "database_name": "",
-                "cluster_name": "",
-                "database_edition": "",
-                "license_model": "",
-                "listener_port": "",
-                "node_count": "",
-                "db_version": "",
-                "memory_size_in_gbs": "",
-                "shape": "",
-                "cpu_core_count": "",
-                "data_storage_size_in_gbs": "",
-                "hostname": "",
-                "lifecycle_state": "DBSYSTEM_NOT_FOUND_OR_ACCESS_DENIED",
-                "time_created": "",
-                "node_details": "",
-                "scan_ips": "",
-                "vip_ips": "",
-                "region": self.config.get("region", ""),
-                "backup_policy": "",
-                "scan_dns_name": "",
-                "data_storage_percentage": ""
-            })
+            rows.append({h: "ERROR" if h in ["compartment_name", "dbsystem_name"] else "" for h in self.headers()})
         return rows
 
     def _row_from_dbsystem(
         self,
         dbsystem,
         compartment_name: str,
-        database_name: str,
-        network_info: Dict[str, str],
-        db=None, # Objeto oci.database.models.Database
+        db_home: Any = None,
+        db: Any = None,
+        network_info: Dict[str, str] = {},
     ) -> Dict[str, str]:
-        """
-        Construye un dict con todos los campos relevantes de un DB System y Database.
-        Utiliza 'network_info' para incluir detalles de red ya resueltos.
-        """
+        """Planchado de campos combinando DB System + Database + detalles de red."""
+        def s(v) -> str: return "" if v is None else str(v)
 
-        # Valores simples con casting a str y defaults
-        def s(v) -> str:
-            # Convierte None a "" y asegura que números (incluyendo 0) se convierten a str
-            return "" if v is None else str(v)
+        # Campos de Database/Home
+        db_home_name = s(getattr(db_home, "display_name", "")) if db_home else ""
+        db_name = s(getattr(db, "db_name", "")) if db else ""
+        db_unique_name = s(getattr(db, "db_unique_name", "")) if db else ""
+        sid_prefix = s(getattr(db, "sid_prefix", "")) if db else ""
+        is_cdb = s(getattr(db, "is_cdb", "")) if db else ""
+        character_set = s(getattr(db, "character_set", "")) if db else ""
+        ncharacter_set = s(getattr(db, "ncharacter_set", "")) if db else ""
 
-        # Extracción de detalles de red ya resueltos
-        node_details = network_info.get("node_details", "")
-        scan_ips = network_info.get("scan_ips", "")
-        vip_ips = network_info.get("vip_ips", "")
+        # Connection strings
+        easy_str, long_str = "", ""
+        if db:
+            conn_obj = getattr(db, "connection_strings", None)
+            if conn_obj:
+                all_conns = getattr(conn_obj, "all_connection_strings", {}) or {}
+                easy_str = s(all_conns.get("cdbDefault", "")) or s(getattr(conn_obj, "cdb_default", ""))
+                long_str = s(all_conns.get("cdbIpDefault", "")) or s(getattr(conn_obj, "cdb_ip_default", ""))
 
-        # --- Extracción y priorización de campos de almacenamiento (DB vs DB System) ---
+        # Backup config (database)
+        auto_backup, dest, retention, auto_day = "", "", "", ""
+        last_completed = ""
+        last_failed = ""
+        if db:
+            backup_cfg = getattr(db, "db_backup_config", None)
+            if backup_cfg:
+                auto_backup = s(getattr(backup_cfg, "auto_backup_enabled", ""))
+                retention = s(getattr(backup_cfg, "recovery_window_in_days", ""))
+                auto_day = s(getattr(backup_cfg, "auto_full_backup_day", ""))
+                dest_details = getattr(backup_cfg, "backup_destination_details", []) or []
+                if dest_details:
+                    dest = s(getattr(dest_details[0], "type", ""))
+            last_completed = self._format_datetime(getattr(db, "last_backup_timestamp", None))
+            last_failed = self._format_datetime(getattr(db, "last_failed_backup_timestamp", None))
 
-        # 1. Almacenamiento total (generalmente del DB System)
-        total_data_storage = getattr(dbsystem, "data_storage_size_in_gbs", None)
+        # Network info
+        node_details = s(network_info.get("node_details", ""))
+        scan_ips = s(network_info.get("scan_ips", ""))
+        vip_ips = s(network_info.get("vip_ips", ""))
 
-        # 2. Almacenamiento disponible
-        # Buscar primero el valor más preciso (Database), luego el del Host (DB System)
-        db_available_storage = getattr(db, "available_data_storage_size_in_gbs", None) if db else None
-        dbsystem_available_storage = getattr(dbsystem, "available_data_storage_size_in_gbs", None)
-
-
+        # DB System info
         return {
             "compartment_name": s(compartment_name),
-            "dbsystem_name": s(getattr(dbsystem, "display_name", "") or ""),
-            "database_name": s(database_name),
-            "cluster_name": s(getattr(dbsystem, "cluster_name", "") or ""),
-            "database_edition": s(getattr(dbsystem, "database_edition", "") or ""),
-            "license_model": s(getattr(dbsystem, "license_model", "") or ""),
-            "listener_port": s(getattr(dbsystem, "listener_port", "")),
-            "node_count": s(getattr(dbsystem, "node_count", "") or ""),
-            "db_version": s(getattr(dbsystem, "version", "") or ""),
-            "memory_size_in_gbs": s(getattr(dbsystem, "memory_size_in_gbs", "")),
-            "shape": s(getattr(dbsystem, "shape", "") or ""),
-            "cpu_core_count": s(getattr(dbsystem, "cpu_core_count", "")),
-
-            # Campo: Almacenamiento total (Total storage size)
-            "data_storage_size_in_gbs": s(total_data_storage),
-
-            "hostname": s(getattr(dbsystem, "hostname", "")),
-            "lifecycle_state": s(getattr(dbsystem, "lifecycle_state", "") or ""),
-            "time_created": s(getattr(dbsystem, "time_created", "")) if getattr(dbsystem, "time_created", None) else "",
-
-            # Campos de red
-            "node_details": s(node_details),
-            "scan_ips": s(scan_ips),
-            "vip_ips": s(vip_ips),
-
             "region": s(self.config.get("region", "")),
-            "backup_policy": s(self._backup_policy_hint(dbsystem)),
+
+            "dbsystem_name": s(getattr(dbsystem, "display_name", "")),
+            "db_home_name": db_home_name,
+            "database_name": db_name,
+            "db_unique_name": db_unique_name,
+            "oracle_sid_prefix": sid_prefix,
+
+            "is_cdb": is_cdb,
+            "character_set": character_set,
+            "ncharacter_set": ncharacter_set,
+
+            "connection_string_easy": easy_str,
+            "connection_string_long": long_str,
+
+            "automatic_backup_enabled": auto_backup,
+            "backup_destination": dest,
+            "backup_retention_period_days": retention,
+            "auto_full_backup_day": auto_day,
+            "last_completed_backup": last_completed,
+            "last_failed_backup": last_failed,
+
+            "cluster_name": s(getattr(dbsystem, "cluster_name", "")),
+            "database_edition": s(getattr(dbsystem, "database_edition", "")),
+            "license_model": s(getattr(dbsystem, "license_model", "")),
+            "listener_port": s(getattr(dbsystem, "listener_port", "")),
+            "node_count": s(getattr(dbsystem, "node_count", "")),
+            "db_version": s(getattr(dbsystem, "version", "")),
+            "memory_size_in_gbs": s(getattr(dbsystem, "memory_size_in_gbs", "")),
+            "shape": s(getattr(dbsystem, "shape", "")),
+            "cpu_core_count": s(getattr(dbsystem, "cpu_core_count", "")),
+            "data_storage_size_in_gbs": s(getattr(dbsystem, "data_storage_size_in_gbs", "")),
+            "hostname": s(getattr(dbsystem, "hostname", "")),
+            "lifecycle_state": s(getattr(dbsystem, "lifecycle_state", "")),
+            "time_created": s(getattr(dbsystem, "time_created", "")),
+
+            "node_details": node_details,
+            "scan_ips": scan_ips,
+            "vip_ips": vip_ips,
+
             "scan_dns_name": s(getattr(dbsystem, "scan_dns_name", "")),
             "data_storage_percentage": s(getattr(dbsystem, "data_storage_percentage", "")),
-
-
         }
-
-    def _backup_policy_hint(self, dbsystem) -> str:
-        """
-        Indicador simple sobre políticas de backup, basado en 'is_local_backup_enabled'.
-        """
-        try:
-            auto_backup = getattr(dbsystem, "is_local_backup_enabled", None)
-            if auto_backup is True:
-                return "ENABLED"
-            if auto_backup is False:
-                return "DISABLED"
-        except Exception:
-            pass
-        return "UNKNOWN"
 
     def summary(self) -> str:
         return (

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import typer
+import logging
 from pathlib import Path
 from datetime import datetime
+
 from utils.config_loader import ConfigLoader
 from core.excel_exporter import export_to_excel
 from core.email_client import send_email
@@ -85,8 +87,17 @@ def _run_db_systems(scope: str, target: str, output: str, send_mail: bool, clean
 
         reporter = DbSystemReporter()
         logger.info(f"Ejecutando reporter de DB Systems con scope={scope}, target={target}")
-        rows = reporter.fetch(scope, target)
-        headers = reporter.headers()
+
+        # Mantener barra de progreso en una sola línea: silenciar INFO temporalmente
+        previous_level = logger.level
+        logger.setLevel(logging.WARNING)
+        try:
+            rows = reporter.fetch(scope, target)
+            headers = reporter.headers()
+        finally:
+            logger.setLevel(previous_level)
+
+        logger.info("Reporte de DB Systems generado correctamente.")
     except Exception as e:
         logger.error(f"Error ejecutando reporter: {e}")
         typer.echo("Error: Falló la ejecución del reporter de DB Systems.")
