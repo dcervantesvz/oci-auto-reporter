@@ -7,6 +7,5 @@ output/
 scripts/
 config/.key
 config/
-docs/
 
 instance.log
