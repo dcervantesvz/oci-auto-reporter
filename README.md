@@ -1,9 +1,7 @@
-## 📂 README.md (para el repositorio)
-
 # OCI Auto Reporter
 
-CLI modular para generar reportes operativos de Oracle Cloud Infrastructure (OCI).  
-Incluye reporter de DB Backups y Compartments, con exportación a Excel, logs enriquecidos, progreso en consola y envío opcional por correo.
+CLI modular para generar reportes operativos de **Oracle Cloud Infrastructure (OCI)**.  
+Incluye reporters de **Compartments, DB Backups, DB Systems e Instances**, con exportación a Excel, logs enriquecidos, progreso en consola y envío opcional por correo.
 
 ---
 
@@ -25,6 +23,7 @@ Incluye reporter de DB Backups y Compartments, con exportación a Excel, logs en
    ```
 
 3. Instala dependencias:
+
    ```bash
    pip install -r requirements.txt
    ```
@@ -33,7 +32,16 @@ Incluye reporter de DB Backups y Compartments, con exportación a Excel, logs en
 
 ## 🔧 Inicialización del entorno
 
-Antes de ejecutar reportes, corre el script `init.py` para preparar la configuración:
+Antes de ejecutar cualquier reporter, asegúrate de tener configurado el **SDK de OCI**.  
+Ejecuta el siguiente comando para crear el archivo de configuración `~/.oci/config` con tus credenciales:
+
+```bash
+oci setup config
+```
+
+Este archivo es el que utiliza el SDK para autenticarse contra OCI.
+
+Luego, corre el script `init.py` para preparar la configuración interna del proyecto:
 
 ```bash
 python init.py
@@ -56,10 +64,18 @@ oci-auto-reporter/
 ├─ commands/
 │  ├─ db_backup_cmd.py
 │  ├─ compartments_cmd.py
+│  ├─ dbsystem_cmd.py
+│  ├─ instances_storage_cmd.py
+│  ├─ instances_backups_cmd.py
+│  ├─ instances_general_cmd.py
 │  ├─ __init__.py
 ├─ reporters/
 │  ├─ db_backup.py
 │  ├─ compartment_reporter.py
+│  ├─ dbsystem_reporter.py
+│  ├─ instances_storage.py
+│  ├─ instances_backups.py
+│  ├─ instances_general.py
 ├─ core/
 │  ├─ logger.py
 │  ├─ excel_exporter.py
@@ -71,6 +87,8 @@ oci-auto-reporter/
 │  ├─ resources.ini
 │  ├─ compartments.ini
 │  ├─ .key
+├─ docs/
+│  ├─ README.md   ← Guías y explicación detallada
 ├─ output/
 │  ├─ logs/
 ```
@@ -86,14 +104,47 @@ oci-auto-reporter/
   ```
 
 - **DB Backups**:
+
   ```bash
   python main.py db_backup ids QA_DBSYSTEMS
   python main.py db_backup compartment PROYECTO_FINANZAS
   python main.py db_backup tenancy TENANCY
   ```
 
+- **DB Systems**:
+
+  ```bash
+  python main.py dbsystem ids QA_DBSYSTEMS
+  python main.py dbsystem compartment PROYECTO_FINANZAS
+  python main.py dbsystem tenancy TENANCY
+  ```
+
+- **Instances (General, Storage, Backups)**:
+
+  ```bash
+  python main.py instances general tenancy TENANCY
+  python main.py instances storage compartment PROYECTO_FINANZAS
+  python main.py instances backups ids QA_INSTANCES
+  ```
+
+---
+
+## 📖 Documentación
+
+Las guías completas de uso y configuración están en [`docs/README.md`](docs/README.md).
+Ahí encontrarás ejemplos detallados, explicación de cada reporter y buenas prácticas de operación.
+
+---
+
+## 🤝 Contribución
+
+Si quieres colaborar mejorando el código, agregando nuevos reporters o corrigiendo errores, revisa la guía de contribución en [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Ahí encontrarás instrucciones para instalar, configurar, dar formato al código y enviar Pull Requests.
+
 ---
 
 ## 📝 Licencia
 
 MIT License
+
+---
